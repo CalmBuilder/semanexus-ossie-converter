@@ -1,0 +1,27 @@
+name: Test and build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: apache/ossie
+          ref: 01a5488d840deda309aac68cc0b312c195369b8d
+          path: ossie
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run pytest -q
+        env:
+          OSSIE_SPEC_ROOT: ossie
+      - run: uv build
