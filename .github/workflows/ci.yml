@@ -15,8 +15,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: apache/ossie
-          ref: 01a5488d840deda309aac68cc0b312c195369b8d
+          ref: 35a2ea37e0d852a4da142344f743e5e6981d0598
           path: ossie
+      - uses: actions/checkout@v4
+        with:
+          repository: apache/ossie
+          ref: 01a5488d840deda309aac68cc0b312c195369b8d
+          path: ossie-0.2
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
@@ -24,4 +29,5 @@ jobs:
       - run: uv run pytest -q
         env:
           OSSIE_SPEC_ROOT: ossie
+      - run: uv run python ossie-0.2/validation/validate.py tests/fixtures/sales.ossie.yaml tests/fixtures/multitable.ossie.v02.yaml
       - run: uv build

@@ -5,7 +5,7 @@ model YAML. No SemaNexus service, database, or network connection is required
 to perform a conversion.
 
 ```bash
-pip install 'semanexus-ossie-converter @ git+https://github.com/CalmBuilder/semanexus-ossie-converter.git@v0.1.3'
+pip install 'semanexus-ossie-converter @ git+https://github.com/CalmBuilder/semanexus-ossie-converter.git@v0.1.4'
 ```
 
 ```python
