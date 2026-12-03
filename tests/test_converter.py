@@ -31,13 +31,13 @@ from typing import Any
 import pytest
 import yaml
 
+from semanexus_ossie_converter import MultiTableProjectionWarning
 from semanexus_ossie_converter.converter import (
     SemaNexusConversionError,
-    convert_semanexus_to_ossie,
     convert_ossie_to_semanexus,
+    convert_semanexus_to_ossie,
     main,
 )
-from semanexus_ossie_converter import MultiTableProjectionWarning
 from semanexus_ossie_converter.native_converter import (
     _SQL_TYPE_BY_OSSIE_DATATYPE,
     _index_native_document,
@@ -47,7 +47,7 @@ from semanexus_ossie_converter.native_converter import (
     _simple_source_column,
 )
 
-OSSIE_VERSION = "0.2.0.dev0"
+OSSIE_VERSION = "0.3.0.dev0"
 FIXTURES = Path(__file__).parent / "fixtures"
 SPEC_ROOT = Path(os.environ.get("OSSIE_SPEC_ROOT", "ossie"))
 VALIDATOR = SPEC_ROOT / "validation" / "validate.py"
@@ -68,10 +68,13 @@ def _semanexus_yaml() -> str:
 def _native_extension(item: dict[str, Any]) -> dict[str, Any]:
     extension = next(
         value
-        for value in item.get("custom_extensions") or []
+        for value in item.get("nonportable_extensions")
+        or item.get("custom_extensions")
+        or []
         if value["vendor_name"] == "SEMANEXUS"
     )
-    return json.loads(extension["data"])
+    data = extension["data"]
+    return json.loads(data) if isinstance(data, str) else data
 
 
 def _manual_sql(native: dict[str, Any], name: str) -> str:
@@ -163,7 +166,7 @@ def test_round_trip_preserves_ossie_semantics_and_global_metrics() -> None:
     assert model["name"] == "analytics"
     assert datasets["orders"]["primary_key"] == ["order_id"]
     assert (
-        order_fields["net_total"]["expression"]["dialects"][0]["expression"]
+        order_fields["net_total"]["expression"]["nonportable_dialects"][0]["expression"]
         == "subtotal - discount"
     )
     assert [metric["name"] for metric in model["metrics"]] == ["revenue_per_customer"]
@@ -186,8 +189,10 @@ def test_edited_ossie_expressions_replace_preserved_native_sql() -> None:
     net_total = next(
         field for field in orders["fields"] if field["name"] == "net_total"
     )
-    net_total["expression"]["dialects"][0]["expression"] = "subtotal + discount"
-    model["metrics"][0]["expression"]["dialects"][0]["expression"] = (
+    net_total["expression"]["nonportable_dialects"][0]["expression"] = (
+        "subtotal + discount"
+    )
+    model["metrics"][0]["expression"]["nonportable_dialects"][0]["expression"] = (
         "SUM(orders.discount)"
     )
 
@@ -1051,7 +1056,9 @@ def test_a_filter_becomes_a_boolean_field_holding_its_condition() -> None:
     sql = 'SELECT * FROM "analytics"."public"."orders" WHERE "discount" > 0'
     field, ossie = _orders_sql_attribute(sql)
 
-    assert field["expression"]["dialects"][0]["expression"] == '"discount" > 0'
+    assert (
+        field["expression"]["nonportable_dialects"][0]["expression"] == '"discount" > 0'
+    )
     assert field["datatype"] == "Boolean"
     assert _restored_sql_attribute(ossie)["sql"] == sql
 
@@ -1106,7 +1113,7 @@ def test_a_query_that_does_more_than_filter_one_table_is_no_boolean_field(
     field, ossie = _orders_sql_attribute(sql)
 
     assert "datatype" not in field
-    assert field["expression"]["dialects"][0]["expression"] == "*"
+    assert field["expression"]["nonportable_dialects"][0]["expression"] == "*"
     assert _restored_sql_attribute(ossie)["sql"] == sql
 
 
@@ -1153,9 +1160,9 @@ def test_a_foreign_key_column_without_an_attribute_is_exported_as_a_field() -> N
         if dataset["name"] == "orders"
         for field in dataset["fields"]
     }
-    assert fields["customer_id"]["expression"]["dialects"][0]["expression"] == (
-        "customer_id"
-    )
+    assert fields["customer_id"]["expression"]["nonportable_dialects"][0][
+        "expression"
+    ] == ("customer_id")
 
     restored = yaml.safe_load(convert_ossie_to_semanexus(yaml.safe_dump(ossie)))
     restored_orders = next(
@@ -1238,7 +1245,7 @@ def test_display_names_become_identifiers_and_come_back() -> None:
     assert "ai_context" not in order_fields["order_date"]
     assert "ai_context" not in datasets["customer_orders"]
     assert (
-        model["metrics"][0]["expression"]["dialects"][0]["expression"]
+        model["metrics"][0]["expression"]["nonportable_dialects"][0]["expression"]
         == "SUM(customer_orders.subtotal) / COUNT(DISTINCT customers.customer_id)"
     )
     restored = yaml.safe_load(convert_ossie_to_semanexus(ossie))
@@ -1622,7 +1629,10 @@ def test_semanexus_sourced_catalog_is_never_widened_by_sql_identifiers() -> None
     assert "not_a_real_column" not in {column["name"] for column in after_columns}
 
 
-@pytest.mark.parametrize("version", ["0.2.0.dev0", "0.2.0", "0.2.1", "0.2.7.dev3"])
+@pytest.mark.parametrize(
+    "version",
+    ["0.2.0.dev0", "0.2.0", "0.2.1", "0.2.7.dev3", "0.3.0.dev0", "0.3.0", "0.3.7.dev3"],
+)
 def test_any_release_in_the_supported_series_is_accepted(version: str) -> None:
     ossie = yaml.safe_load(_ossie_yaml())
     ossie["version"] = version
@@ -1632,13 +1642,45 @@ def test_any_release_in_the_supported_series_is_accepted(version: str) -> None:
     assert native["semantic_layer"]["terms"]
 
 
-@pytest.mark.parametrize("version", ["0.1.9", "0.3.0", "1.0.0", "", "dev"])
+@pytest.mark.parametrize("version", ["0.1.9", "0.4.0", "1.0.0", "", "dev"])
 def test_versions_outside_the_supported_series_are_rejected(version: str) -> None:
     ossie = yaml.safe_load(_ossie_yaml())
     ossie["version"] = version
 
     with pytest.raises(SemaNexusConversionError, match="Unsupported Ossie version"):
         convert_ossie_to_semanexus(yaml.safe_dump(ossie))
+
+
+def test_ossie_03_portable_sql_and_nonportable_dialects_import() -> None:
+    expected = yaml.safe_load(convert_ossie_to_semanexus(_ossie_yaml()))
+    model = yaml.safe_load(_ossie_yaml())
+    model["version"] = "0.3.0.dev0"
+    for dataset in model["datasets"]:
+        for field in dataset["fields"]:
+            expression = field["expression"]
+            expression["nonportable_dialects"] = expression.pop("dialects")
+    for metric in model["metrics"]:
+        expression = metric["expression"]
+        expression["nonportable_dialects"] = expression.pop("dialects")
+    model["datasets"][0]["fields"][0]["expression"] = {"sql": "order_id"}
+
+    actual = yaml.safe_load(convert_ossie_to_semanexus(yaml.safe_dump(model)))
+
+    assert actual == expected
+
+
+def test_legacy_02_multitable_snapshot_is_restored_and_edits_are_rejected() -> None:
+    model = (FIXTURES / "multitable.ossie.v02.yaml").read_text(encoding="utf-8")
+    expected = yaml.safe_load(_semanexus_yaml())
+    terms = expected["semantic_layer"]["terms"]
+    terms[0]["represents"].append(terms[1]["represents"][0])
+
+    assert yaml.safe_load(convert_ossie_to_semanexus(model)) == expected
+
+    edited = yaml.safe_load(model)
+    edited["datasets"][0]["description"] = "changed"
+    with pytest.raises(SemaNexusConversionError, match="was edited"):
+        convert_ossie_to_semanexus(yaml.safe_dump(edited))
 
 
 def test_dialect_specific_native_sql_survives_a_round_trip() -> None:
@@ -1732,7 +1774,7 @@ def test_expression_dialect_follows_the_semanexus_connection() -> None:
         dataset for dataset in ossie["datasets"] if dataset["name"] == "orders"
     )
     dialects = {
-        field["name"]: field["expression"]["dialects"][0]["dialect"]
+        field["name"]: field["expression"]["nonportable_dialects"][0]["dialect"]
         for field in orders["fields"]
     }
 
@@ -1753,7 +1795,7 @@ def test_dialects_ossie_cannot_name_stay_ansi() -> None:
         field for field in orders["fields"] if field["name"] == "net_total"
     )
 
-    assert net_total["expression"]["dialects"][0]["dialect"] == "ANSI_SQL"
+    assert net_total["expression"]["nonportable_dialects"][0]["dialect"] == "ANSI_SQL"
 
 
 @pytest.mark.parametrize("datatype", sorted(_SQL_TYPE_BY_OSSIE_DATATYPE))

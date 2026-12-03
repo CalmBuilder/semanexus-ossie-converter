@@ -36,10 +36,13 @@ import yaml
 
 from .native_converter import (
     OSSIE_VERSION,
+    SemaNexusConversionError,
     _dump_yaml,
     _field_columns,
     _is_plain_name,
     _keys_as_columns,
+    _normalize_expressions,
+    _pick_expression,
     _relationship_as_columns,
     _simple_source_column,
     convert_semanexus_to_ossie,
@@ -461,12 +464,14 @@ def _field(concept: _Concept, field_name: str) -> dict[str, Any]:
 
 def _field_column(dataset: dict[str, Any], item: dict[str, Any]) -> str | None:
     """Return the source column a field passes through, if it is one."""
-    dialects = (item.get("expression") or {}).get("dialects") or []
-    if not dialects:
+    name = str(item.get("name") or "")
+    try:
+        expression = _pick_expression(
+            _normalize_expressions(item.get("expression"), name), name
+        )
+    except SemaNexusConversionError:
         return None
-    return _simple_source_column(
-        str(dialects[0].get("expression") or ""), str(dataset["name"]), ""
-    )
+    return _simple_source_column(expression, str(dataset["name"]), "")
 
 
 def _field_expression(dataset: dict[str, Any], item: dict[str, Any]) -> str:

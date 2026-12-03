@@ -28,7 +28,8 @@ import re
 import sys
 import warnings
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Set
+from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -38,11 +39,9 @@ import yaml
 from sqlglot import exp, parse_one
 from sqlglot.errors import ParseError, TokenError
 
-OSSIE_VERSION = "0.2.0.dev0"
-# Any release in this major.minor series is accepted on input. The spec is
-# still on a .dev line, so pinning the exact string would reject every real
-# model as soon as the patch or dev suffix moves.
-OSSIE_SERIES = tuple(int(part) for part in OSSIE_VERSION.split(".")[:2])
+OSSIE_VERSION = "0.3.0.dev0"
+# Import both supported minor series, including their patch and dev releases.
+OSSIE_INPUT_SERIES = {(0, 2), (0, 3)}
 SEMANEXUS_VENDOR = "SEMANEXUS"
 SEMANEXUS_VENDOR_ALIASES = {SEMANEXUS_VENDOR}
 _ID_NAMESPACE = UUID("03d14261-6432-50fe-b099-77e8061af4f9")
@@ -350,12 +349,21 @@ def _projection_digest(model: Mapping[str, Any]) -> str:
 
 
 def _put_extension_data(model: dict[str, Any], data: Mapping[str, Any]) -> None:
-    for extension in model.get("custom_extensions") or []:
+    extensions = (model.get("nonportable_extensions") or []) + (
+        model.get("custom_extensions") or []
+    )
+    for extension in extensions:
         if (
             isinstance(extension, dict)
             and extension.get("vendor_name") == SEMANEXUS_VENDOR
         ):
-            extension["data"] = json.dumps(data, separators=(",", ":"), sort_keys=True)
+            # Keep a legacy snapshot's string representation when validating
+            # its digest; 0.3 stores the same data as a JSON object.
+            extension["data"] = (
+                json.dumps(data, separators=(",", ":"), sort_keys=True)
+                if isinstance(extension.get("data"), str)
+                else deepcopy(dict(data))
+            )
             return
     raise SemaNexusConversionError("Missing SemaNexus extension in exported model")
 
@@ -910,7 +918,7 @@ def _convert_projected_semanexus_to_ossie(
             }
             if condition is not None:
                 field["datatype"] = "Boolean"
-            field["custom_extensions"] = [
+            field["nonportable_extensions"] = [
                 _semanexus_extension(
                     {
                         "entity": "sql_attribute",
@@ -976,7 +984,7 @@ def _convert_projected_semanexus_to_ossie(
                 ossie_expression,
                 _ossie_dialect(dialects, sql_databases),
             ),
-            "custom_extensions": [
+            "nonportable_extensions": [
                 _semanexus_extension(
                     {
                         "entity": "custom_analysis",
@@ -1005,7 +1013,7 @@ def _convert_projected_semanexus_to_ossie(
     semantic_model: dict[str, Any] = {
         "name": inferred_name,
         "datasets": datasets,
-        "custom_extensions": [
+        "nonportable_extensions": [
             _semanexus_extension(
                 {
                     "model_name": inferred_name,
@@ -1608,7 +1616,7 @@ def _key_column_fields(
     name = str(dataset["name"])
     exposed = {
         _simple_source_column(
-            field["expression"]["dialects"][0]["expression"], name, ""
+            field["expression"]["nonportable_dialects"][0]["expression"], name, ""
         )
         for field in fields
     }
@@ -1636,7 +1644,9 @@ def _key_column_fields(
         datatype = _ossie_datatype(catalog_columns.get(column, {}).get("type"))
         if datatype:
             field["datatype"] = datatype
-        field["custom_extensions"] = [_semanexus_extension({"entity": "key_column"})]
+        field["nonportable_extensions"] = [
+            _semanexus_extension({"entity": "key_column"})
+        ]
         key_fields.append(field)
     return key_fields
 
@@ -1678,7 +1688,9 @@ def _field_names_by_column(dataset: Mapping[str, Any]) -> dict[str, str]:
     names: dict[str, str] = {}
     for field in dataset.get("fields") or []:
         column = _simple_source_column(
-            field["expression"]["dialects"][0]["expression"], str(dataset["name"]), ""
+            field["expression"]["nonportable_dialects"][0]["expression"],
+            str(dataset["name"]),
+            "",
         )
         if column:
             names.setdefault(column, str(field["name"]))
@@ -2013,6 +2025,7 @@ def _parse_ossie(value: str) -> dict[str, Any]:
             "relationships",
             "metrics",
             "custom_extensions",
+            "nonportable_extensions",
         }
     )
     if unknown:
@@ -2026,12 +2039,14 @@ def _parse_ossie(value: str) -> dict[str, Any]:
 
 
 def _check_ossie_version(value: Any) -> None:
-    """Accept any Ossie version in the supported major.minor series."""
+    """Accept Ossie 0.2 and 0.3, including patch and development versions."""
     series = re.match(r"^\s*(\d+)\.(\d+)", str(value or ""))
-    if not series or (int(series.group(1)), int(series.group(2))) != OSSIE_SERIES:
-        expected = ".".join(str(part) for part in OSSIE_SERIES)
+    if (
+        not series
+        or (int(series.group(1)), int(series.group(2))) not in OSSIE_INPUT_SERIES
+    ):
         raise SemaNexusConversionError(
-            f"Unsupported Ossie version {value!r}; expected {expected}.x"
+            f"Unsupported Ossie version {value!r}; expected 0.2.x or 0.3.x"
         )
 
 
@@ -2137,8 +2152,9 @@ def _relationship_as_columns(
 def _normalize_expressions(value: Any, name: str) -> list[dict[str, str]]:
     if not isinstance(value, dict):
         raise SemaNexusConversionError(f"{name!r} has no valid expression")
-    dialects = value.get("dialects")
-    if not isinstance(dialects, list) or not dialects:
+    sql = value.get("sql")
+    dialects = value.get("nonportable_dialects", value.get("dialects")) or []
+    if not isinstance(dialects, list) or (not dialects and sql is None):
         raise SemaNexusConversionError(
             f"{name!r} requires at least one expression dialect"
         )
@@ -2152,6 +2168,10 @@ def _normalize_expressions(value: Any, name: str) -> list[dict[str, str]]:
         and item.get("dialect")
         and item.get("expression") is not None
     ]
+    if sql is not None:
+        result = [{"dialect": "OSSIE_SQL_2026", "expression": str(sql)}] + [
+            item for item in result if item["dialect"].upper() != "OSSIE_SQL_2026"
+        ]
     if not result:
         raise SemaNexusConversionError(f"{name!r} has no usable expression dialect")
     return result
@@ -2593,7 +2613,7 @@ def _filter_condition_from_sql(sql: str) -> str | None:
     return where.this.sql()
 
 
-def _has_only_args(node: exp.Expression, allowed: Set[str]) -> bool:
+def _has_only_args(node: exp.Expression, allowed: AbstractSet[str]) -> bool:
     return all(key in allowed for key, value in node.args.items() if value)
 
 
@@ -2609,7 +2629,7 @@ def _expression_matches(current: str, emitted: Any) -> bool:
 
 def _ossie_expression(expression: str, dialect: str = "ANSI_SQL") -> dict[str, Any]:
     return {
-        "dialects": [
+        "nonportable_dialects": [
             {
                 "dialect": dialect,
                 "expression": expression,
@@ -2897,7 +2917,7 @@ def _reconcile_native_relationships(
     foreign_keys: list[dict[str, str]],
     joins: list[dict[str, Any]],
     semantic_fks: list[dict[str, str]],
-    reused: Set[str] = frozenset(),
+    reused: AbstractSet[str] = frozenset(),
 ) -> tuple[list[dict[str, str]], list[dict[str, Any]], list[dict[str, str]]]:
     catalog = _read_native_catalog(native)
     native_joins = [
@@ -2971,15 +2991,20 @@ def _stable_id(kind: str, *parts: str) -> str:
 
 
 def _semanexus_extension_data(item: Mapping[str, Any]) -> dict[str, Any]:
-    for extension in item.get("custom_extensions") or []:
+    extensions = (item.get("nonportable_extensions") or []) + (
+        item.get("custom_extensions") or []
+    )
+    for extension in extensions:
         if not isinstance(extension, dict):
             continue
         if extension.get("vendor_name") not in SEMANEXUS_VENDOR_ALIASES:
             continue
-        try:
-            data = json.loads(str(extension.get("data") or "{}"))
-        except json.JSONDecodeError:
-            continue
+        data = extension.get("data") or {}
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except json.JSONDecodeError:
+                continue
         if isinstance(data, dict):
             return data
     return {}
@@ -2990,10 +3015,10 @@ def _native_snapshot(model: Mapping[str, Any]) -> dict[str, Any] | None:
     return snapshot if isinstance(snapshot, dict) else None
 
 
-def _semanexus_extension(data: Mapping[str, Any]) -> dict[str, str]:
+def _semanexus_extension(data: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "vendor_name": SEMANEXUS_VENDOR,
-        "data": json.dumps(data, separators=(",", ":"), sort_keys=True),
+        "data": deepcopy(dict(data)),
     }
 
 
