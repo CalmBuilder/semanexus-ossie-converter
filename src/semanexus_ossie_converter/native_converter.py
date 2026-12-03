@@ -833,6 +833,10 @@ def _convert_projected_semanexus_to_ossie(
                 raise SemaNexusConversionError(
                     f"Term {name!r} contains a column attribute without an id"
                 )
+            if str(attribute["id"]) in attr_owner:
+                raise SemaNexusConversionError(
+                    f"Duplicate column attribute id {attribute['id']!r}"
+                )
             column_id = str(attribute.get("column_id") or "")
             column = catalog["columns"].get(column_id)
             if column is None:
@@ -841,11 +845,9 @@ def _convert_projected_semanexus_to_ossie(
                     f"unknown column {column_id!r}"
                 )
             attribute_name = str(attribute.get("name") or column["name"])
-            if attribute_name in field_names_by_term[term_id]:
-                raise SemaNexusConversionError(
-                    f"Duplicate field name {attribute_name!r} in SemaNexus "
-                    f"term {name!r}"
-                )
+            # Distinct column attributes can share a display name. Ossie field
+            # names are made unique by _ossie_names, while the native snapshot
+            # lets the importer recover the original names and identifiers.
             field_names_by_term[term_id].add(attribute_name)
             term_columns[name].add(str(column["name"]))
             field: dict[str, Any] = {

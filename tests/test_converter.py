@@ -1487,6 +1487,30 @@ def test_duplicate_semanexus_term_names_are_rejected() -> None:
         convert_semanexus_to_ossie(yaml.safe_dump(native))
 
 
+def test_duplicate_column_display_names_remain_distinct_in_round_trip() -> None:
+    native = yaml.safe_load(_semanexus_yaml())
+    attributes = native["semantic_layer"]["terms"][0]["columns_attributes"]
+    attributes[1]["name"] = attributes[0]["name"]
+    original = [(item["id"], item["name"], item["column_id"]) for item in attributes]
+
+    exported = convert_semanexus_to_ossie(yaml.safe_dump(native))
+    fields = yaml.safe_load(exported)["datasets"][0]["fields"]
+    assert len({field["name"] for field in fields}) == len(fields)
+    restored = yaml.safe_load(convert_ossie_to_semanexus(exported))
+    restored_attributes = restored["semantic_layer"]["terms"][0]["columns_attributes"]
+    assert [
+        (item["id"], item["name"], item["column_id"]) for item in restored_attributes
+    ] == original
+
+
+def test_duplicate_column_attribute_ids_are_rejected() -> None:
+    native = yaml.safe_load(_semanexus_yaml())
+    attributes = native["semantic_layer"]["terms"][0]["columns_attributes"]
+    attributes[1]["id"] = attributes[0]["id"]
+    with pytest.raises(SemaNexusConversionError, match="Duplicate column attribute id"):
+        convert_semanexus_to_ossie(yaml.safe_dump(native))
+
+
 def test_duplicate_semanexus_field_names_across_attribute_kinds_are_rejected() -> None:
     native = yaml.safe_load(_semanexus_yaml())
     native["semantic_layer"]["sql_attributes"]["manual"][0]["name"] = "order_id"

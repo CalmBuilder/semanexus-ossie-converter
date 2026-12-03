@@ -5,7 +5,7 @@ model YAML. No SemaNexus service, database, or network connection is required
 to perform a conversion.
 
 ```bash
-pip install 'semanexus-ossie-converter @ git+https://github.com/CalmBuilder/semanexus-ossie-converter.git@v0.1.0'
+pip install 'semanexus-ossie-converter @ git+https://github.com/CalmBuilder/semanexus-ossie-converter.git@v0.1.1'
 ```
 
 ```python
@@ -24,6 +24,8 @@ with `--help` for the available input, output, and ontology options.
 
 The converter maps datasets, fields, metrics, relationships, and SQL. It uses
 the `SEMANEXUS` Ossie custom extension to retain SemaNexus-specific information.
+Column attributes with the same display name are given distinct Ossie field
+names, and their original names and identifiers are restored on re-import.
 An Ossie dataset represents one physical table. For a term with several tables,
 the portable view exposes the table with the most mapped attributes and a
 warning is emitted; the full SemaNexus model is retained in the extension.
