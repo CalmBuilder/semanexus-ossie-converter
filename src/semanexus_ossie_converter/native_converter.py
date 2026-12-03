@@ -484,11 +484,14 @@ def convert_ossie_to_semanexus(
             source_column = _simple_source_column(
                 selected, name, str(context["source"]["table"])
             )
-            if source_column:
+            extension = _semanexus_extension_data(field)
+            # An SQL attribute can have a simple-column expression. Its
+            # extension is authoritative about the kind of SemaNexus object.
+            if source_column and extension.get("entity") != "sql_attribute":
                 _add_catalog_column(context, source_column)
                 # A key column exported as a field is no attribute of the
                 # term: SemaNexus links it through a foreign key instead.
-                if _semanexus_extension_data(field).get("entity") != "key_column":
+                if extension.get("entity") != "key_column":
                     context["simple_fields"].append((field, source_column))
             else:
                 refs = _field_table_refs(field, selected, name, datasets)

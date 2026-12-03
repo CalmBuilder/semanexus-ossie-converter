@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "semanexus-ossie-converter"
-version = "0.1.1"
+version = "0.1.2"
 description = "Offline conversion between SemaNexus and Apache Ossie models"
 readme = "README.md"
 requires-python = ">=3.11"

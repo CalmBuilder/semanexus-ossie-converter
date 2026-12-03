@@ -1511,6 +1511,26 @@ def test_duplicate_column_attribute_ids_are_rejected() -> None:
         convert_semanexus_to_ossie(yaml.safe_dump(native))
 
 
+def test_sql_attribute_with_simple_column_expression_stays_an_sql_attribute() -> None:
+    native = yaml.safe_load(_semanexus_yaml())
+    sql_attribute = native["semantic_layer"]["sql_attributes"]["manual"][0]
+    sql_attribute["sql"] = "SELECT order_id FROM analytics.public.orders"
+    expected_id = sql_attribute["id"]
+
+    restored = yaml.safe_load(
+        convert_ossie_to_semanexus(convert_semanexus_to_ossie(yaml.safe_dump(native)))
+    )
+    sqls = restored["semantic_layer"]["sql_attributes"]["manual"]
+    matching = [item for item in sqls if item["id"] == expected_id]
+    assert len(matching) == 1
+    assert matching[0]["sql"] == sql_attribute["sql"]
+    assert all(
+        item["id"] != expected_id
+        for term in restored["semantic_layer"]["terms"]
+        for item in term["columns_attributes"]
+    )
+
+
 def test_duplicate_semanexus_field_names_across_attribute_kinds_are_rejected() -> None:
     native = yaml.safe_load(_semanexus_yaml())
     native["semantic_layer"]["sql_attributes"]["manual"][0]["name"] = "order_id"
