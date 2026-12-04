@@ -5,7 +5,7 @@ model YAML. No SemaNexus service, database, or network connection is required
 to perform a conversion.
 
 ```bash
-pip install 'semanexus-ossie-converter @ git+https://github.com/CalmBuilder/semanexus-ossie-converter.git@v0.1.4'
+pip install 'semanexus-ossie-converter @ git+https://github.com/CalmBuilder/semanexus-ossie-converter.git@v0.1.5'
 ```
 
 ```python
@@ -34,6 +34,11 @@ Unchanged files restore the full model. If an Ossie file containing such a term
 is edited, import rejects it to prevent a silent loss of data. Removing the
 SemaNexus extension explicitly imports only the visible portable view.
 Other Ossie tools may ignore or discard custom extensions.
+
+Relationship cardinality is respected: a one-to-many relationship is imported
+from its referencing side, and one-to-one links are exported when both sides
+are keys. Unsupported cardinalities are rejected. A pair of tables keeps at
+most one generated join; additional relationships remain as foreign keys.
 
 Not every Ossie feature is expressible in SemaNexus. Unsupported or ambiguous
 input is rejected where the converter can detect it. Keep the original model
